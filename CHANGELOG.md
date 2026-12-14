@@ -2,6 +2,10 @@
 
 All notable changes to this skill are recorded here. Entries are newest-first.
 
+## 2026-12-14
+
+- Added: **Keeping a public copy in sync**: when a private copy of this skill changes, update the public one in the same session, written without private details from the start, with a final diff check before pushing.
+
 ## 2026-10-06
 
 Sixteen sections learned since August, written up without project names or host-specific detail.
