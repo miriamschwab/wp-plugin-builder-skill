@@ -22,6 +22,8 @@ If you keep a private copy of this skill and publish a public one (as this repo 
    - local file paths and machine-specific setup
 
    Bring over the lesson itself, in general terms, not the story of the project it came from.
+
+   Skip a lesson that only matters for one product's quirk (a bug in one specific tool, for example). Making it generic doesn't make it useful.
 2. **Check the diff, then get approval before pushing.** Read the full diff once more for anything private that slipped through, then show it to the skill's owner and push only after they say yes.
 3. **Commit and push** with a message that says what was learned (e.g. "Anchor token regexes with \A and \z").
 
@@ -769,6 +771,22 @@ Quick reference for common "it doesn't work" scenarios.
 
 ---
 
+## Publishing to WordPress.org: use Pressship
+
+When a plugin is ready to go to WordPress.org (first submission or any later release), consider **Pressship**: <https://pressship.org/> · repo <https://github.com/Automattic/pressship> · agent runbook <https://pressship.org/ai>. It's an MIT-licensed CLI, maintained by Automattic but unofficial (not a WordPress.org service). Run it with `npx pressship …`. It needs Node 20+, PHP and svn.
+
+**First submission:**
+1. `pressship verify` runs the readme validator and Plugin Check with no setup. It uploads nothing. Fix everything it finds before submitting.
+2. `pressship pack` builds a clean zip with the right folder layout. Use `.pressshipignore` (gitignore syntax) to keep dev files out.
+3. Optional: `pressship demo` opens the plugin in WordPress Playground for a check on a fresh install.
+4. Submit the zip by hand through the WordPress.org developer page. Pressship's `submit` works by automating that form in a browser, with no documented API behind it, so it can break when the form changes. The form is only used once per plugin.
+
+**After approval (every release):** Use `pressship version patch|minor|major` (updates the header and readme `Stable tag` together), then `pressship publish --dry-run`, then `pressship release`. It handles the SVN checkout, syncing trunk and tagging the version, and asks before committing. Always do the dry run first and get the maintainer's go-ahead before any upload or SVN commit.
+
+**Caveats:** The project was young as of December 2026 (no tagged releases or changelog yet), so check its docs for changes first. It saves a generated SVN password locally in `~/.config/pressship/svn-credentials.json`. It still has to fit this skill's own release-zip rules: if `pack` and your own release zip ever disagree, flag it rather than silently picking one.
+
+---
+
 ## CDN caching of plugin assets on managed hosting
 
 **Some managed WordPress hosts front static assets with a CDN that caches by file path and ignores `?ver=` cache-busters.** On those hosts, `wp_enqueue_script()` and `wp_enqueue_style()` for plugin assets can silently serve stale files to visitors after an update.
@@ -785,6 +803,17 @@ add_action( 'wp_footer', function() {
 **Admin assets are different:** Admin pages are served dynamically and are typically not CDN-cached. Admin CSS and JS can be inlined via `readfile()` on the admin page output, or enqueued normally — both work.
 
 Do not refactor inline output back to `wp_enqueue_*` for frontend assets without testing on the live site first.
+
+**Some managed hosts also rewrite `Cache-Control` on dynamic responses, so `no-store` alone doesn't keep them out of the edge.** On one Cloudflare-fronted host, a public endpoint sending `Cache-Control: private, no-store` came back as `public, max-age=300, s-maxage=604800`, and a repeated identical request was a `cf-cache-status: HIT`: one caller's response served to everyone for up to a week, never reaching PHP (so no logging, no rate limit, and an error such as a 429 could be pinned). The fix that worked: also send
+
+```php
+header( 'CDN-Cache-Control: no-store' );            // RFC 9213, read by CDNs ahead of Cache-Control
+header( 'Cloudflare-CDN-Cache-Control: no-store' ); // Cloudflare's own, consumed at the edge
+```
+
+After that every repeat was `DYNAMIC`, while `Cache-Control` was still rewritten. Use this pair on any response that must not be cached at the edge (search results, per-caller answers, anything rate-limited). **Verify with two identical requests in a row and read `cf-cache-status` on the second**; a single request always looks uncached.
+
+Working example: [make-my-site-agent-ready](https://github.com/miriamschwab/make-my-site-agent-ready/blob/main/includes/class-mmsar-agent-search.php) sends both headers on its search endpoint.
 
 ---
 
@@ -1716,6 +1745,8 @@ A plugin that serves generated or versioned JavaScript through a rewrite rule (a
 
 **How to check any host:** `curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n"` against a nonexistent `.js` path under your route. A 302 to something other than your own handler means the host is intercepting by extension.
 
+Working example: [make-my-site-agent-ready](https://github.com/miriamschwab/make-my-site-agent-ready/blob/main/includes/class-mmsar-webmcp.php) serves its WebMCP bridge script from an extensionless path.
+
 ## Invalidate caches from the settings that change their contents, not only from the data
 
 A cache keyed on generated output must be cleared when *anything* feeding that output changes, including plugin settings. This is easy to miss because the data-change invalidation is the one you think of, and it works, so the cache looks correct.
@@ -1834,3 +1865,245 @@ foreach ( $lifted as $item ) {
 ```
 
 **Test it under the real condition**, not by reasoning: in a WP-CLI eval, register core's filter exactly as core does (`add_filter( 'excerpt_length', 'block_core_post_excerpt_excerpt_length', PHP_INT_MAX )`), confirm raw `get_the_excerpt()` now returns ~100 words, then confirm your output matches the CLI build and the filter is back at `PHP_INT_MAX` afterwards.
+
+## Label in Name (WCAG 2.5.3): match the aria-label, don't just delete it
+
+A control with visible text and an `aria-label` that says something else fails WCAG 2.5.3. Voice-control users say what they see, and the accessible name doesn't contain it. axe reports this as `label-content-name-mismatch`. Lighthouse runs that rule, but axe's default run doesn't, so ask for it explicitly with `runOnly`, or a clean axe run proves nothing.
+
+The obvious fix is to delete the `aria-label` so the visible text becomes the name. **Check the responsive CSS first.** If the text is hidden at some width with `display: none` (a common "icon-only on phones" pattern), it leaves the accessibility tree there too, and deleting the label leaves the button with no name on mobile. That swaps a 2.5.3 failure for a 4.1.2 one.
+
+Safe fix: build the label once and use it for both.
+
+```php
+$toggle_label = __( 'Ask about this site', 'my-plugin' );
+?>
+<button aria-label="<?php echo esc_attr( $toggle_label ); ?>" aria-expanded="false">
+	<svg aria-hidden="true" focusable="false">…</svg>
+	<span class="label"><?php echo esc_html( $toggle_label ); ?></span>
+</button>
+```
+
+One `__()` call, not two matching strings, so a translation can't make them drift apart. Put open/closed state on `aria-expanded`, never in the name. If the label is a setting, the `aria-label` must follow the stored value. Test at a desktop width (`label-content-name-mismatch` passes) and below the breakpoint (`button-name` passes).
+
+## Changing a post's author rewrites its modified date
+
+`wp_update_post()` always stamps `post_modified`, even when the only field passed is `post_author`. The REST API (`PATCH /wp/v2/<type>/<id>` with `author`) and wp-admin's bulk edit both go through it, so every author fix through those routes marks the post as changed today. That date feeds sitemap `lastmod`, schema `dateModified`, feeds, and anything a plugin publishes about the post.
+
+A plugin that creates content on someone's behalf (an agent ability, an importer, a form handler) should let the caller set the author **at creation**, so nobody needs a correcting update afterwards. Mirror core's rule from `WP_REST_Posts_Controller::check_assign_author_perm()`: naming yourself is always allowed, and naming anyone else needs the post type's `edit_others_posts` (`get_post_type_object( $type )->cap->edit_others_posts`, not the literal string). Treat an unknown user as an error. Never fall back silently to the current user, because that produces exactly the wrong-author state the input exists to prevent.
+
+To correct authors that are already wrong without touching the dates, write the column directly: `$wpdb->update( $wpdb->posts, array( 'post_author' => $id ), array( 'ID' => $post_id ) )`, then `clean_post_cache( $post_id )`. Nothing fires `save_post`, so rebuild anything cached from the post yourself.
+
+Working example: [ms-wp-abilities](https://github.com/miriamschwab/ms-wp-abilities/blob/main/ms-wp-abilities/includes/post-author.php), which lets an agent set the author when it creates a post.
+
+## Keep WordPress lookups out of pure logic by passing them in
+
+When a decision needs WordPress data (does this user exist, may the current user do X to them) but the test suite only stubs a couple of functions, pass the lookups in as callables rather than calling `get_userdata()` or `current_user_can()` inside the function. The function stays WordPress-free and unit-testable, and the registration supplies the real lookups:
+
+```php
+// includes/ — pure, tested.
+function myplugin_resolve_author( $requested, int $current, callable $find_user, callable $can_assign ) { ... }
+
+// Main file — thin, real lookups.
+$author = myplugin_resolve_author( $input['author'] ?? null, get_current_user_id(),
+	fn( $lookup ) => ( $u = is_int( $lookup ) ? get_userdata( $lookup ) : get_user_by( 'login', $lookup ) ) ? (int) $u->ID : 0,
+	fn( $user_id ) => current_user_can( $type_obj->cap->edit_others_posts ) && user_can( $user_id, $type_obj->cap->edit_posts )
+);
+```
+
+A fake callable in a test can also assert that a lookup did *not* run (for example, `$this->fail()` inside `can_assign` when the author is the current user), which a stubbed global can't do cleanly.
+
+## Test a write ability on a local copy inside a rolled-back transaction
+
+To exercise an ability that creates posts or users on a local copy of a site without leaving anything behind, and without deleting anything afterwards, run the checks in a WP-CLI eval file wrapped in a transaction:
+
+```php
+global $wpdb;
+$wpdb->query( 'START TRANSACTION' );
+// wp_set_current_user( ... ); wp_get_ability( 'my/ability' )->execute( $input ); assertions...
+$wpdb->query( 'ROLLBACK' );
+// Then count leftovers to prove the rollback worked.
+```
+
+This works because WordPress tables are InnoDB. It covers posts, postmeta, users and options written in the same request. It does **not** undo anything outside the database: files written, emails sent, outbound HTTP (search-engine pings on publish, for example) or a persistent object cache. Use `draft` status so publish hooks don't call out. Run the ability through `wp_get_ability()->execute()` rather than its callback directly, so schema validation and the permission check are part of the test.
+
+## After a ROLLBACK, check in a fresh request
+
+The rolled-back transaction pattern above undoes the database, not WordPress's object cache. A `get_post()` or `get_post_meta()` in the same request after `ROLLBACK` can return the values written inside the transaction, which looks exactly like the rollback failing. Verify with a separate WP-CLI call or request.
+
+## Testing a REST endpoint that calls an external API, without spending money
+
+To test the code around an external API call (stop reasons, error branches, logging) on a local copy, run the real REST route with the API mocked:
+
+```php
+global $wpdb;
+$wpdb->query( 'START TRANSACTION' );
+add_filter( 'pre_http_request', function ( $pre, $args, $url ) {
+	if ( false === strpos( $url, 'api.example.com' ) ) {
+		return $pre;
+	}
+	return array(
+		'headers'  => array(),
+		'cookies'  => array(),
+		'response' => array( 'code' => 200, 'message' => 'OK' ),
+		'body'     => wp_json_encode( array( /* the response shape you want to test */ ) ),
+	);
+}, 10, 3 );
+$req = new WP_REST_Request( 'POST', '/my-plugin/v1/endpoint' );
+$req->set_header( 'content-type', 'application/json' );
+$req->set_body( wp_json_encode( array( 'question' => '...' ) ) );
+$res = rest_do_request( $req ); // goes through args, validation and permissions
+$wpdb->query( 'ROLLBACK' );
+```
+
+Two variations that pay off:
+- **Capture the real response without mocking** with an `http_response` filter, to read fields the plugin doesn't surface, such as `stop_reason` and `usage`.
+- **A/B a prompt change against the real API** with an `http_request_args` filter that rewrites the outgoing body for one arm. Both arms then run the same code on the same questions, and you can compare them directly.
+
+Set `$_SERVER['REMOTE_ADDR']` to a different documentation address (192.0.2.x) per request if the endpoint rate-limits by IP, and wrap everything in the transaction so log rows and rate-limit transients don't stay behind.
+
+## With a thinking model, `max_tokens` covers the thinking too, so handle a `max_tokens` stop
+
+On models that think before answering (current Claude models with adaptive thinking, for example), `max_tokens` is one cap shared by the thinking and the visible answer, with no separate thinking budget. A cap sized for the answer alone gets used up by thinking on harder questions, and the reply stops with `stop_reason: "max_tokens"` part-way through the text, sometimes in the middle of a link.
+
+In one chat plugin, a non-English answer ended mid-URL and was shown to the visitor and logged as if complete. The same question measured 1,800 to 2,700 output tokens across three runs (1,300 to 1,900 of them thinking), past a 2,048 cap. A broad "list everything about X" question spent all 8,192 tokens on thinking and returned no text at all.
+
+**What to do:**
+- **Check `stop_reason` for `max_tokens`, not just for `refusal`.** Never present that text as a finished answer. Drop the unfinished last line (plus a dangling line ending in a colon), append a translatable note asking for a more focused question, and log one line with the token counts.
+- **Size the cap from measurements, not from the answer length you expect.** Read `usage.output_tokens` and the thinking-token count on your longest, most complex questions, including non-English ones, since they use more tokens. Output is billed per token generated, so headroom costs nothing unless it's used. Stay under about 16K unless the request streams.
+- **When questions are open-ended, steer them in the prompt.** Raising the cap didn't fix the broad-question case; a single prompt line did ("pick the most relevant items, no more than about six... do not try to cover every item"). Re-check the prompt's other rules after adding one, several runs each.
+
+Working example: [ai-site-chat](https://github.com/miriamschwab/ai-site-chat/blob/main/site-chat/site-chat.php) handles a `max_tokens` stop as described here.
+
+## Give a model today's date, per request, server-side
+
+A model has no idea what day it is, so "what's coming up?" over content with dates gets answered from the dates alone. In one chat plugin it named an event from five days earlier as the next one, 3 times out of 3. One sentence in the system prompt fixed it 5 out of 5: today's date from `new DateTimeImmutable( 'now', wp_timezone() )`, plus "earlier dates have happened, later ones are upcoming". Build it in the request handler, never in cached page output, or it goes stale. It is only as right as Settings > General's timezone.
+
+Working example: [ai-site-chat](https://github.com/miriamschwab/ai-site-chat/blob/main/site-chat/site-chat.php).
+
+## `strlen()` counts bytes and `maxlength` counts characters, so use one limit and `mb_strlen()`
+
+An HTML `maxlength="500"` lets through 500 characters. A server check of `strlen( $val ) <= 500` counts bytes, and in UTF-8 an accented letter is two bytes and most non-Latin letters are two or three. Any multibyte question near the limit passes the browser and fails the server, and a Hebrew one fails at about 250 characters. (A 500-character Italian question with one "è" is 501 bytes.)
+
+- **Define the limit once and use it in both places**, the input's `maxlength` and the server check, and count with `mb_strlen()`.
+- **Put a check whose failure a visitor will see in the handler, not in the REST route's `validate_callback`.** A failing validator can only produce WordPress's generic "Invalid parameter(s): question", which means nothing to a visitor. Return your own `WP_Error` with a translatable message and a 400 instead, and run it before any rate limiter so a rejected request doesn't use up the visitor's allowance.
+
+Working example: [ai-site-chat](https://github.com/miriamschwab/ai-site-chat/blob/main/site-chat/site-chat.php).
+
+## A failed `res.json()` is not a network error
+
+In front-end JS, `fetch(url).then(res => res.json()).catch(...)` sends two different failures to one `catch`: the request never reaching the server, and the server replying with something that isn't JSON. The second is common and isn't the visitor's fault. WordPress serves its HTML "Briefly unavailable for scheduled maintenance" page to every request, REST included, for the few seconds a plugin update takes, and hosts return HTML error pages on timeouts. A message like "Network error" blames the visitor's connection for both.
+
+Give `res.json()` its own rejection handler and show a different message for each case ("The site couldn't answer just now..." against "Couldn't connect to the site..."). Also guard a 200 reply that's missing the expected field, or the widget renders `undefined`.
+
+**When you test a plugin update on a live site, wait a few seconds after installing before using it.** The first request can hit the maintenance window and look like a regression.
+
+## Text settings with a translated default: store only what the admin typed
+
+When a plugin lets the admin replace a built-in label (a button, a header, a welcome message), don't save the default into the option. Leave the field empty, show the default as its `placeholder`, and pick the `__()` default at render time when the stored value is empty. If the English default is written into the option, by `register_setting`'s `default`, a pre-filled field or a migration, every untouched site is frozen in English and stops following its translation.
+
+```php
+function myplugin_text( $option ) {
+	$stored = trim( (string) get_option( $option, '' ) );
+	return '' !== $stored ? $stored : myplugin_text_default( $option ); // switch of literal __() calls
+}
+```
+
+Keep the `__()` calls literal (a `switch` per option, not `__( $var )`) so translation tools can find them. Sanitize every writer (settings form, abilities, imports) through one helper with the length cap. If the label is a control's visible text, render its `aria-label` from the same value (see the Label in Name section above).
+
+## Anything cached on `save_post` goes stale when meta is written on its own
+
+A plugin that builds something from a post on `save_post` (a Markdown copy, a search index entry, a cached render) misses every change that arrives without a post save. That includes `update_post_meta()` from code, an agent ability or importer that writes only meta, and the REST API, which saves meta after `save_post` has already run. The derived copy keeps the old value until the post is saved again. In one case, a fix that wrote only a meta field (on purpose, so the modified date stayed put) left an old link in the derived Markdown for two weeks.
+
+The fix is to watch `added_post_meta`, `updated_post_meta` and `deleted_post_meta` too. Done naively, though, that rebuilds every minute while a post is open in the editor (`_edit_lock`), and on every page view on sites with view counters. These four safeguards kept the cost at or below a post save:
+
+1. **Queue, then check once.** Note the post ID on the meta hooks and rebuild each post once on `shutdown`, however many fields changed.
+2. **Ignore housekeeping fields:** `_edit_lock`, `_edit_last`, `_wp_old_slug`, `_wp_old_date`, `_wp_desired_post_slug`, `_wp_trash_meta_*`, `_encloseme`, `_pingme`, and the plugin's own keys, which is also what stops it re-triggering itself. Add a filter so sites can extend the list.
+3. **Store and flush only on change.** Compare the rebuilt output with the stored copy. A field that doesn't affect the output then costs one conversion and nothing else, with no cache clear.
+4. **Skip ordinary page views.** Only watch admin, admin-ajax, REST, WP-CLI, cron and XML-RPC requests. Work out the request type on every write, not once: `REST_REQUEST` is only defined after WordPress parses the request, so a value cached early in the request reads it as a page view.
+
+**Count what it does, because nobody can predict which fields other plugins write.** Record each check per day and per field as `rebuilt`, `unchanged` (wasted) or `after_save` (the post was saved in the same request, which is expected on every wp-admin save because SEO and custom-field plugins write fields afterwards). Keep a bounded window (14 days, at most 100 field names), and surface fields over a threshold in Site Health and a read-only ability. That turns "edge cases we didn't think of" into a list someone can act on.
+
+Working example: [make-my-site-agent-ready](https://github.com/miriamschwab/make-my-site-agent-ready/blob/main/includes/class-mmsar-meta-watch.php).
+
+## league/html-to-markdown 5.x leaves `&amp;` in text
+
+`TextConverter` ends with `htmlspecialchars()`, writes the result back into the DOM as a text node, and the converter decodes the saved document only once. So every `&` in body text comes out as `&amp;` and every `>` as `&gt;`. Code spans, fenced code, link URLs and image alt text come out right. Don't decode the whole output afterwards: the escaped `<` is what stops text that reads like a tag from becoming live HTML, and literal entities inside code would change. Replace the `#text` converter instead (`$converter->getEnvironment()->addConverter( new My_Text_Converter() )`, a subclass that calls the parent and then post-processes):
+
+- turn `&amp;` back into `&` unless what follows reads as an entity (`name;`, `#123;`, `#x7B;`), so text that spells out `&lt;` still shows as written;
+- turn `&gt;` into `>` except at the start of the text node, the one place it could open a blockquote (the parent collapses whitespace, so a text node has no line breaks of its own);
+- leave `&lt;` alone.
+
+Test the cases both ways: on the unpatched converter the bug cases must fail and the safety cases must pass.
+
+Working example: [make-my-site-agent-ready](https://github.com/miriamschwab/make-my-site-agent-ready/blob/main/includes/class-mmsar-converter.php).
+
+## WordPress 7.2 Abilities API: what changes for a plugin that registers abilities
+
+Source: the WordPress 7.2 dev note on the Abilities API (make.wordpress.org). Three changes, and what each means in practice.
+
+**Input is prepared before the callbacks.** `WP_Ability::execute()` now runs `prepare_input()`: normalize (including a top-level schema `default` when input is null), then validate, then sanitize. Permission and execute callbacks get the prepared value. A sanitize failure returns `ability_invalid_input` (HTTP 400 over REST) instead of falling back to the raw input. Consequences:
+
+- **Never read a boolean input with `(bool)` or `! empty()`.** Agents send `"false"` as a string, and `(bool) "false"` is `true`. 7.2 converts it for you, but on 6.9–7.1 the raw string reaches the callback. Use `rest_sanitize_boolean()`. This was a live bug in a settings ability: an agent turning logging off turned it on. `"no"`/`"yes"` are rejected by a `boolean` schema outright, so don't promise them.
+- **`number` gives floats** (10 becomes 10.0) in direct PHP calls too. If the callback wants an int, declare `integer`, and never `is_int()` a `number` field.
+- **Don't put `format: text-field` on a string that carries HTML, Markdown or multiple lines.** In 7.2 it strips tags and newlines before the callback sees the value.
+- **Code that calls `check_permissions()` directly must call `prepare_input()` first** and stop on `WP_Error`. `normalize_input()` alone doesn't validate or sanitize.
+
+**Empty objects serialize as `{}`.** The REST API and the AI Client now return `{}` for an empty value under a `type: object` schema, instead of PHP's `[]`. So declare `type: object` / `type: array` explicitly in output schemas, nested properties included, wherever a value can be empty. Anything that runs abilities itself and JSON-encodes the result should pass it through `wp_prepare_json_value_for_client( $result, $ability->get_output_schema() )`, guarded with `function_exists()`. The MCP Adapter (0.7.1 checked) does neither this nor `prepare_input()` before `check_permissions()`, so MCP clients see the old shapes until it updates.
+
+**`required_capabilities` declares the capabilities every call needs.** Core checks them before the `permission_callback`, returns them from `get_required_capabilities()`, and can filter discovery by them (`has_required_capabilities`). Put only capabilities needed for every invocation there; per-item checks (`edit_post` on an ID) stay in the callback. **Never add the key unconditionally if the plugin supports WordPress before 7.2**: `WP_Ability`'s constructor raises `_doing_it_wrong()` for every unknown registration key, once per ability per request (confirmed on 7.1.5). Detect support with `method_exists( 'WP_Ability', 'get_required_capabilities' )` rather than a version compare, and keep the `permission_callback`, since it's the only check before 7.2. When a plugin already keeps a capability table, declare from it in one `wp_register_ability_args` filter so new abilities get it automatically.
+
+**General rule: an unknown key in a WordPress registration array is not harmless.** Check the target version's constructor before adding a key a newer release introduced.
+
+Working example: [ms-wp-abilities](https://github.com/miriamschwab/ms-wp-abilities/blob/main/ms-wp-abilities/includes/ability-policy.php) declares `required_capabilities` from its capability table, only on 7.2+.
+
+## Mutation checks: make sure the test run includes the test meant to fail
+
+When checking that a test catches a bug by breaking the code in a scratch copy, run the whole test class, not a name filter. A `--filter` pattern can skip the very test aimed at the mutation, so a broken guard "passes" and looks like a gap in the tests. Before concluding a mutant survived, confirm the mutation applied (`diff` the file) and that the test aimed at it actually ran. A mutant that still passes against the full class can be legitimate, for example when removing a check changes nothing because a later lookup already rejects the same input. Say so in the changelog rather than adding a test for redundant code.
+
+## A panel as a native `<dialog>`: two browser behaviours that break a hand-rolled widget
+
+Moving a floating panel from `<div role="dialog" hidden>` to `<dialog>` opened with `show()` (non-modal, so the page stays usable) looks like a markup swap. Two things are not, found with real key presses:
+
+1. **`show()` moves focus to the dialog's first focusable element at once**, usually its close button. If the code then focuses the input after a delay (a `setTimeout` that was harmless with a `<div>`), the close button holds focus in between, and the rest of the Enter key press that opened the panel can land on it and close it again. It opened and closed 14ms apart. Focus the input in the same task, right after `show()`.
+2. **The `close` event is queued, and can arrive late.** In one browser it arrived seconds after `close()`. If open/closed state (an `isOpen` flag, `aria-expanded`) is synced only from that event, there is a window where the dialog is closed but the widget thinks it's open, and the next press on the toggle does nothing. Read open/closed from `dialog.open` itself, update `aria-expanded` and focus straight away in your own close function, and have the `close` event call the same function for closes from elsewhere. Guard it (`if ( dialog.open || already synced ) return;`) so a late event after a reopen does nothing.
+
+The CSS needs two things too. The panel's own `display: flex` beats the browser's rule for a closed dialog, so add `#panel:not([open]) { display: none; }`. And reset the dialog defaults (`margin: 0; padding: 0; inset: auto; color: inherit; max-width: none; max-height: none;`) or `bottom`/`right` positioning stops working and the text colour changes. A non-modal dialog gets no browser Escape or light dismiss, so keep the widget's own Escape and outside-click handlers.
+
+To catch either bug, drive the widget with real key presses (Enter on the toggle, Tab, Escape) several times in a row, and log the `close` event and `aria-expanded` changes with timestamps. A single open/close with `click()` from a script passes either way.
+
+Working example: [ai-site-chat](https://github.com/miriamschwab/ai-site-chat/blob/main/site-chat/site-chat.php) uses a non-modal `<dialog>` this way.
+
+## Test stubs must match WordPress's own signatures
+
+If PHPStan runs on plugin code with `tests/` excluded from *analysis* but still *scanned for symbols* (`excludePaths: analyse:`), any WordPress function or class a test stub file defines is what PHPStan uses when it checks the plugin code. A stub with a narrower signature than core's breaks the check of the real code: `function current_user_can( $cap )` turns every `current_user_can( 'edit_post', $id )` in the plugin into "invoked with 2 parameters, 1 required", and a stub `update_option( $name, $value )` does the same for every three-argument call. An empty stand-in class is worse: declaring `class WP_Ability {}` made PHPStan report every `$ability->get_name()` in the plugin as an undefined method.
+
+Rules for test stubs:
+
+- Give every stubbed WordPress function the same parameters as core, optional ones included (`current_user_can( $capability, ...$args )`, `update_option( $option, $value, $autoload = null )`, `wp_update_custom_css_post( $css, $args = array() )`). Give a stubbed `WP_Error` its real constructor (`$code, $message = '', $data = null`) and keep the arguments, or PHPStan's test pass flags them as unused.
+- When a test only needs an instance of a WordPress class as a type (a hook passes it, the code ignores it), don't declare the class. Declare a stand-in under your own name and `class_alias( 'My_Stand_In', 'WP_Ability' )` at runtime, then create it with `( new ReflectionClass( WP_Ability::class ) )->newInstanceWithoutConstructor()`. PHPStan never sees a second declaration, and at runtime the alias exists.
+- If CI doesn't run PHPStan, contributors can't see this. Expect it in outside PRs that add tests: they can pass CI and still fail the local audit.
+
+## Reviewing outside pull requests
+
+- **Review each PR against current `main`, not the base it was written on.** A PR opened weeks earlier can already be fixed by an independent change, or miss code that landed since (a newer registration filter, a policy table). Check out the PR head on a detached worktree in a scratch folder, apply it to current `main` with `git cherry-pick -n`, and run the full audit and test suite there. That creates no branches, which matters before a history rewrite.
+- **Check the PRs against each other, not only against `main`.** Two PRs that each merge cleanly can conflict, and the conflict can be in meaning, not text: an ability added under an old namespace still registers after a namespace change, but its policy-table key never matches, so it fails closed and silently never runs.
+- **When a PR needs conflict resolution, merge its head commit locally with `--no-ff`, resolve, and push to `main`.** GitHub marks the PR merged as soon as its head commit is in `main`, the contributor keeps authorship of their commits, and `Closes #N` in the PR body still closes the issue. A local merge runs the pre-push audit, so fix audit failures in a follow-up commit before pushing.
+- **Before saying a contributed check "matches core", read core's current code.** WordPress 7.1's Customizer CSS validation only refuses a `</style` closing tag. The older rule that refused any `<` followed by a word character is what PRs copy from old answers online.
+- **Thank contributors where they'll see it, after merging, and say what you changed in their code and why.** Get the maintainer's OK on the text before posting.
+
+## Validating a token or ID with a regex: anchor with `\A` and `\z`, not `^` and `$`
+
+In PCRE, `$` also matches just before a final newline, so `preg_match( '/^[a-f0-9]{64}$/', $token )` accepts a valid token with `"\n"` appended. That value then flows on to a hash, a lookup or a header, carrying a character the check was meant to exclude. Use `/\A[a-f0-9]{64}\z/` (or add the `D` modifier) for any whole-string validation: tokens, keys, slugs, IDs from headers. Put a trailing-newline case in the test's bad-input list.
+
+## Uploading a local file through an ability: a one-time link, not base64
+
+An ability runs on the server and cannot read a path on the agent's machine, and base64 in the ability call puts every byte through the model's context (a 200 KB image is about 270,000 characters). The pattern that works: the ability issues single-use tokens, and the agent sends the raw file to a REST route from its shell with the token in a header. Details worth copying:
+
+- Store only a hash of the token (`hash( 'sha256', $token )` in the transient name), with the expiry inside the record as well as the transient timeout, since some object caches ignore timeouts.
+- Check the token in `permission_callback`; consume it first thing in the callback, and let `delete_transient()`'s return value decide a race between two requests with the same token.
+- Run the upload as the token's user (`wp_set_current_user()` inside `try`/`finally`), so authorship and capability checks are theirs.
+- Decide the type from the bytes (`wp_get_image_mime()`), not the name or Content-Type, with a raster-only allowlist (no SVG), then rename the file so its extension matches.
+- Percent-encode non-ASCII metadata (file name, alt text) in headers and `rawurldecode()` it server-side; check UTF-8 validity and strip control characters before WordPress's own sanitizing.
+- The route needs a client that can run a shell command. Say so in the ability description.
+
+Working example: [ms-wp-abilities](https://github.com/miriamschwab/ms-wp-abilities/blob/main/ms-wp-abilities/includes/media-upload.php).

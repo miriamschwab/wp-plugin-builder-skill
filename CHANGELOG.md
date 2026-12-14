@@ -4,6 +4,29 @@ All notable changes to this skill are recorded here. Entries are newest-first.
 
 ## 2026-12-14
 
+Twenty-one sections and one addition learned since October, written up without host-specific detail. Sections whose pattern ships in one of the author's public plugins now link to that code as a working example.
+
+- Added: **Publishing to WordPress.org: use Pressship**: verify, pack and release with the Pressship CLI; submit the first zip by hand.
+- Added to **CDN caching of plugin assets on managed hosting**: some hosts rewrite `Cache-Control`, so send `CDN-Cache-Control: no-store` and `Cloudflare-CDN-Cache-Control: no-store` on responses that must not be cached at the edge.
+- Added: **Label in Name (WCAG 2.5.3)**: one translated label for both `aria-label` and visible text, and check the responsive CSS before deleting a label.
+- Added: **Changing a post's author rewrites its modified date**: set the author at creation, mirror core's permission rule, and fix existing authors with a direct column write.
+- Added: **Keep WordPress lookups out of pure logic by passing them in** as callables.
+- Added: **Test a write ability on a local copy inside a rolled-back transaction**, and **After a ROLLBACK, check in a fresh request**.
+- Added: **Testing a REST endpoint that calls an external API, without spending money**: `pre_http_request` mocks, capturing real responses, and A/B testing prompts.
+- Added: **With a thinking model, `max_tokens` covers the thinking too**: handle a `max_tokens` stop and size the cap from measurements.
+- Added: **Give a model today's date, per request, server-side.**
+- Added: **`strlen()` counts bytes and `maxlength` counts characters**: one limit, `mb_strlen()`, and visitor-facing errors from the handler.
+- Added: **A failed `res.json()` is not a network error.**
+- Added: **Text settings with a translated default: store only what the admin typed.**
+- Added: **Anything cached on `save_post` goes stale when meta is written on its own**: four safeguards for watching meta hooks, and counting what they do.
+- Added: **league/html-to-markdown 5.x leaves `&amp;` in text**: replace the text converter rather than decoding the output.
+- Added: **WordPress 7.2 Abilities API: what changes for a plugin that registers abilities**: prepared input, `{}` for empty objects, and `required_capabilities`.
+- Added: **Mutation checks: make sure the test run includes the test meant to fail.**
+- Added: **A panel as a native `<dialog>`**: focus on `show()`, late `close` events, and the CSS resets.
+- Added: **Test stubs must match WordPress's own signatures.**
+- Added: **Reviewing outside pull requests.**
+- Added: **Validating a token or ID with a regex: anchor with `\A` and `\z`.**
+- Added: **Uploading a local file through an ability: a one-time link, not base64.**
 - Added: **Keeping a public copy in sync**: when a private copy of this skill changes, update the public one in the same session, written without private details from the start, with a final diff check before pushing.
 
 ## 2026-10-06
